@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pyqtgraph as pg
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout,
     QVBoxLayout, QPushButton, QDoubleSpinBox, QLabel, QCheckBox,
@@ -128,6 +129,9 @@ class PolylineApp(QMainWindow):
         self.plot.addItem(self.intersection_circles)
         self.update_closed_button_text()
         self.curve_selector.currentTextChanged.connect(self.load_selected_curve)
+        self.polyline.sigRegionChangeFinished.connect(self.on_reevaluate)
+        self.num_box.valueChanged.connect(self.on_reevaluate)
+        self.on_reevaluate()
 
     def load_curve_file(self):
         if not CURVES_FILE.exists():
@@ -149,10 +153,8 @@ class PolylineApp(QMainWindow):
     def load_selected_curve(self, name):
         curve = self.curves[name]
         self.is_closed = curve["closed"]
-        self.polyline.setPoints(curve["coordinates"], closed=self.is_closed)
+        self.replace_polyline_points(curve["coordinates"])
         self.update_closed_button_text()
-        self.offset_lines.clear()
-        self.intersection_circles.clear()
 
     def save_current_curve(self):
         name = self.curve_selector.currentText()
@@ -177,10 +179,16 @@ class PolylineApp(QMainWindow):
             for _, point in self.polyline.getLocalHandlePositions()
         ])
 
+    def replace_polyline_points(self, points):
+        """Rebuild the ROI and reevaluate once after all handles are in place."""
+        with QSignalBlocker(self.polyline):
+            self.polyline.setPoints(points, closed=self.is_closed)
+        self.on_reevaluate()
+
     def toggle_closed(self):
         """Changes whether the first and last point connect dynamically."""
         self.is_closed = not self.is_closed
-        self.polyline.setPoints(self.polyline_points(), closed=self.is_closed)
+        self.replace_polyline_points(self.polyline_points())
         self.update_closed_button_text()
 
     def update_closed_button_text(self):
@@ -190,7 +198,7 @@ class PolylineApp(QMainWindow):
 
     def reverse_points(self):
         """Reverse the directed order of the polyline vertices."""
-        self.polyline.setPoints(self.polyline_points()[::-1], closed=self.is_closed)
+        self.replace_polyline_points(self.polyline_points()[::-1])
 
     def on_reevaluate(self):
         """Triggered when the user clicks 'Reevaluate'."""
