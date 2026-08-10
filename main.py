@@ -1,12 +1,24 @@
+import json
 import sys
+from pathlib import Path
+
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout,
-    QVBoxLayout, QPushButton, QDoubleSpinBox, QLabel, QCheckBox
+    QVBoxLayout, QPushButton, QDoubleSpinBox, QLabel, QCheckBox,
+    QComboBox, QLineEdit,
 )
 
 from core import evaluate_polyline
+
+CURVES_FILE = Path(__file__).with_name("curves.json")
+DEFAULT_CURVES = {
+    "simple": {
+        "coordinates": [[2.0, 2.0], [2.0, 8.0], [8.0, 8.0]],
+        "closed": False,
+    }
+}
 
 
 class PolylineApp(QMainWindow):
@@ -14,6 +26,9 @@ class PolylineApp(QMainWindow):
         super().__init__()
         self.setWindowTitle("Interactive Polyline Editor")
         self.resize(900, 600)
+        self.curves = self.load_curve_file()
+        initial_curve_name = next(iter(self.curves))
+        initial_curve = self.curves[initial_curve_name]
 
         # Main Layout: Horizontal splitter split into Sidebar and Plot
         main_widget = QWidget()
@@ -24,6 +39,23 @@ class PolylineApp(QMainWindow):
         sidebar = QWidget()
         sidebar_layout = QVBoxLayout(sidebar)
         sidebar.setFixedWidth(220)
+
+        sidebar_layout.addWidget(QLabel("Saved Curve:"))
+        self.curve_selector = QComboBox()
+        self.curve_selector.addItems(self.curves)
+        sidebar_layout.addWidget(self.curve_selector)
+
+        self.curve_name_input = QLineEdit()
+        self.curve_name_input.setPlaceholderText("New curve name")
+        sidebar_layout.addWidget(self.curve_name_input)
+
+        self.save_new_curve_btn = QPushButton("Save New Curve")
+        self.save_new_curve_btn.clicked.connect(self.save_new_curve)
+        sidebar_layout.addWidget(self.save_new_curve_btn)
+
+        self.save_current_curve_btn = QPushButton("Save Current")
+        self.save_current_curve_btn.clicked.connect(self.save_current_curve)
+        sidebar_layout.addWidget(self.save_current_curve_btn)
 
         # Number Box
         sidebar_layout.addWidget(QLabel("Evaluation Parameter:"))
@@ -76,8 +108,8 @@ class PolylineApp(QMainWindow):
         self.plot.showGrid(x=True, y=True)
 
         # ------------------ INTERACTIVE POLYLINE ------------------
-        initial_points = np.array([[2, 2], [2, 8], [8, 8]])
-        self.is_closed = False
+        initial_points = np.array(initial_curve["coordinates"])
+        self.is_closed = initial_curve["closed"]
 
         # PolyLineROI handles node manipulation natively
         self.polyline = pg.PolyLineROI(
@@ -94,6 +126,49 @@ class PolylineApp(QMainWindow):
         self.intersection_circles = pg.PlotDataItem(pen=pg.mkPen("c", width=2))
         self.plot.addItem(self.offset_lines)
         self.plot.addItem(self.intersection_circles)
+        self.update_closed_button_text()
+        self.curve_selector.currentTextChanged.connect(self.load_selected_curve)
+
+    def load_curve_file(self):
+        if not CURVES_FILE.exists():
+            with CURVES_FILE.open("w") as file:
+                json.dump(DEFAULT_CURVES, file, indent=2)
+        with CURVES_FILE.open() as file:
+            return json.load(file)
+
+    def write_curve_file(self):
+        with CURVES_FILE.open("w") as file:
+            json.dump(self.curves, file, indent=2)
+
+    def current_curve_data(self):
+        return {
+            "coordinates": self.polyline_points().tolist(),
+            "closed": self.is_closed,
+        }
+
+    def load_selected_curve(self, name):
+        curve = self.curves[name]
+        self.is_closed = curve["closed"]
+        self.polyline.setPoints(curve["coordinates"], closed=self.is_closed)
+        self.update_closed_button_text()
+        self.offset_lines.clear()
+        self.intersection_circles.clear()
+
+    def save_current_curve(self):
+        name = self.curve_selector.currentText()
+        self.curves[name] = self.current_curve_data()
+        self.write_curve_file()
+
+    def save_new_curve(self):
+        name = self.curve_name_input.text().strip()
+        if not name:
+            return
+        self.curves[name] = self.current_curve_data()
+        self.write_curve_file()
+        if self.curve_selector.findText(name) == -1:
+            self.curve_selector.addItem(name)
+        self.curve_selector.setCurrentText(name)
+        self.curve_name_input.clear()
 
     def polyline_points(self):
         """Return the vertices in plot coordinates."""
@@ -106,6 +181,9 @@ class PolylineApp(QMainWindow):
         """Changes whether the first and last point connect dynamically."""
         self.is_closed = not self.is_closed
         self.polyline.setPoints(self.polyline_points(), closed=self.is_closed)
+        self.update_closed_button_text()
+
+    def update_closed_button_text(self):
         self.toggle_closed_btn.setText(
             "Open Polyline" if self.is_closed else "Close Polyline"
         )
