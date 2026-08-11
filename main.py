@@ -11,7 +11,12 @@ from PySide6.QtWidgets import (
     QComboBox, QLineEdit,
 )
 
-from core import curve_coordinates_to_points, evaluate_polyline, find_valid_arcs
+from core import (
+    curve_coordinates_to_points,
+    curve_segments_to_polylines,
+    evaluate_polyline,
+    find_valid_arcs,
+)
 
 CURVES_FILE = Path(__file__).with_name("curves.json")
 DEFAULT_CURVES = {
@@ -96,6 +101,11 @@ class PolylineApp(QMainWindow):
         self.show_convex_corners.toggled.connect(self.update_result_visibility)
         sidebar_layout.addWidget(self.show_convex_corners)
 
+        self.show_non_arc_segments = QCheckBox("Show non-arc segments")
+        self.show_non_arc_segments.setChecked(True)
+        self.show_non_arc_segments.toggled.connect(self.update_result_visibility)
+        sidebar_layout.addWidget(self.show_non_arc_segments)
+
         # Spacer to push evaluation button lower
         sidebar_layout.addStretch()
 
@@ -158,6 +168,8 @@ class PolylineApp(QMainWindow):
             brush=pg.mkBrush(0, 200, 0, 120),
         )
         self.convex_corners.setZValue(5)
+        self.non_arc_lines = pg.PlotDataItem(pen=pg.mkPen(50, 220, 50, width=4))
+        self.non_arc_lines.setZValue(4)
         self.plot.addItem(self.offset_lines)
         self.plot.addItem(self.intersection_circles)
         self.plot.addItem(self.arc_line_intersection_circles)
@@ -166,6 +178,7 @@ class PolylineApp(QMainWindow):
         self.plot.addItem(self.arc_line_tangent_points)
         self.plot.addItem(self.arc_arc_tangent_points)
         self.plot.addItem(self.convex_corners)
+        self.plot.addItem(self.non_arc_lines)
         self.update_closed_button_text()
         self.curve_selector.currentTextChanged.connect(self.load_selected_curve)
         self.polyline.sigRegionChangeFinished.connect(self.on_reevaluate)
@@ -279,6 +292,7 @@ class PolylineApp(QMainWindow):
             np_points,
             result.arc_arc_intersection_curve_coordinates,
         )
+        self.draw_non_arc_segments(np_points, result.non_arc_segments)
 
         convex_corner_mask = find_valid_arcs(np_points, self.is_closed)
         convex_corners = np_points[convex_corner_mask]
@@ -294,6 +308,8 @@ class PolylineApp(QMainWindow):
         print(f"Intersections: {len(result.intersection_points)}")
         print(f"Arc-Line Intersections: {len(result.arc_line_intersection_points)}")
         print(f"Arc-Arc Intersections: {len(result.arc_arc_intersection_points)}")
+        print(f"Arc Segments: {len(result.arc_segments)}")
+        print(f"Non-Arc Segments: {len(result.non_arc_segments)}")
         print(f"Convex Corners: {len(convex_corners)}")
 
     def draw_intersection_circles(self, item, centers, radius):
@@ -310,6 +326,19 @@ class PolylineApp(QMainWindow):
             points, self.is_closed, curve_coordinates
         ).reshape(-1, 2)
         item.setData(pos=tangent_points)
+
+    def draw_non_arc_segments(self, points, curve_segments):
+        polylines = curve_segments_to_polylines(
+            points, self.is_closed, curve_segments
+        )
+        if polylines:
+            plot_data = np.concatenate([
+                np.vstack((polyline, [np.nan, np.nan]))
+                for polyline in polylines
+            ])
+        else:
+            plot_data = np.empty((0, 2))
+        self.non_arc_lines.setData(plot_data[:, 0], plot_data[:, 1])
 
     def update_result_visibility(self):
         self.offset_lines.setVisible(self.show_offsets.isChecked())
@@ -332,6 +361,7 @@ class PolylineApp(QMainWindow):
             self.show_tangent_points.isChecked()
         )
         self.convex_corners.setVisible(self.show_convex_corners.isChecked())
+        self.non_arc_lines.setVisible(self.show_non_arc_segments.isChecked())
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)

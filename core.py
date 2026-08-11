@@ -21,6 +21,8 @@ class OffsetResult:
     arc_arc_intersection_points: np.ndarray
     arc_arc_intersection_pairs: np.ndarray
     arc_arc_intersection_curve_coordinates: np.ndarray
+    arc_segments: np.ndarray
+    non_arc_segments: np.ndarray
     offset: float
 
 
@@ -207,6 +209,9 @@ def evaluate_polyline(points, closed, offset):
     intersection_curve_coordinates = pairs + local_parameters
     if closed:
         intersection_curve_coordinates %= len(points)
+        intersection_curve_coordinates = orient_closed_seam_pairs(
+            intersection_curve_coordinates, pairs, len(points)
+        )
     arc_centers, arc_starts, arc_ends, arc_vertex_indices = extract_arcs(points, closed)
     radius = abs(offset)
     arc_line_points, arc_line_pairs, arc_line_parameters = arc_segment_intersections(
@@ -231,6 +236,13 @@ def evaluate_polyline(points, closed, offset):
     ))
     if closed:
         arc_line_curve_coordinates[:, 0] %= len(points)
+        arc_line_vertex_pairs = np.column_stack((
+            arc_line_pairs[:, 0],
+            arc_vertex_indices[arc_line_pairs[:, 1]],
+        ))
+        arc_line_curve_coordinates = orient_closed_seam_pairs(
+            arc_line_curve_coordinates, arc_line_vertex_pairs, len(points)
+        )
     arc_arc_points, arc_arc_pairs = arc_arc_intersections(
         arc_centers, arc_starts, arc_ends, radius
     )
@@ -238,6 +250,20 @@ def evaluate_polyline(points, closed, offset):
         arc_vertex_indices[arc_arc_pairs[:, 0]],
         arc_vertex_indices[arc_arc_pairs[:, 1]],
     ))
+    if closed:
+        arc_arc_vertex_pairs = arc_vertex_indices[arc_arc_pairs[:, :2]]
+        arc_arc_curve_coordinates = orient_closed_seam_pairs(
+            arc_arc_curve_coordinates, arc_arc_vertex_pairs, len(points)
+        )
+    # TODO: Arc identification is incomplete; it must also handle the bridging and island cases.
+    curve_coordinate_segments = np.concatenate((
+        intersection_curve_coordinates,
+        arc_line_curve_coordinates,
+        arc_arc_curve_coordinates,
+    ))
+    domain_size = len(points) if closed else len(points) - 1
+    arc_segments = find_arc_segments(curve_coordinate_segments, domain_size, closed)
+    non_arc_segments = complement_curve_segments(arc_segments, domain_size, closed)
     return OffsetResult(
         points=points,
         segments=segments,
@@ -255,13 +281,20 @@ def evaluate_polyline(points, closed, offset):
         arc_arc_intersection_points=arc_arc_points,
         arc_arc_intersection_pairs=arc_arc_pairs,
         arc_arc_intersection_curve_coordinates=arc_arc_curve_coordinates,
+        arc_segments=arc_segments,
+        non_arc_segments=non_arc_segments,
         offset=offset,
     )
 
 
 def curve_coordinates_to_points(points, closed, coordinates):
     """Evaluate floating-point polyline coordinates on the original curve."""
+    coordinates = np.asarray(coordinates)
+    if closed:
+        coordinates = coordinates % len(points)
     segment_indices = np.floor(coordinates).astype(int)
+    if not closed:
+        segment_indices = np.minimum(segment_indices, len(points) - 2)
     local_coordinates = coordinates - segment_indices
     end_indices = segment_indices + 1
     if closed:
@@ -270,6 +303,101 @@ def curve_coordinates_to_points(points, closed, coordinates):
         (1 - local_coordinates[..., None]) * points[segment_indices]
         + local_coordinates[..., None] * points[end_indices]
     )
+
+
+def orient_closed_seam_pairs(coordinate_pairs, vertex_pairs, point_count):
+    """Order a pair across the closing seam from the last edge to the first."""
+    coordinate_pairs = coordinate_pairs.copy()
+    crosses_seam = (
+        (vertex_pairs[:, 0] == 0) & (vertex_pairs[:, 1] == point_count - 1)
+    )
+    coordinate_pairs[crosses_seam] = coordinate_pairs[crosses_seam, ::-1]
+    return coordinate_pairs
+
+
+def find_arc_segments(curve_coordinate_segments, domain_size, closed):
+    """Remove curve-coordinate intervals fully contained in another interval."""
+    segments = np.asarray(curve_coordinate_segments, dtype=float).reshape(-1, 2).copy()
+    if closed:
+        segments %= domain_size
+        lifted_ends = segments[:, 1] + (segments[:, 1] < segments[:, 0]) * domain_size
+    else:
+        segments.sort(axis=1)
+        lifted_ends = segments[:, 1]
+
+    lifted = np.column_stack((segments[:, 0], lifted_ends))
+    keep = np.ones(len(segments), dtype=bool)
+    eps = 64 * np.finfo(float).eps * domain_size
+    for i, (start, end) in enumerate(lifted):
+        for j, (other_start, other_end) in enumerate(lifted):
+            if i == j:
+                continue
+            shifts = (-domain_size, 0, domain_size) if closed else (0,)
+            contained = any(
+                other_start + shift <= start + eps
+                and end <= other_end + shift + eps
+                for shift in shifts
+            )
+            same = abs(start - other_start) <= eps and abs(end - other_end) <= eps
+            if contained and (not same or j < i):
+                keep[i] = False
+                break
+    segments = segments[keep]
+    lifted = lifted[keep]
+    for i, (start, end) in enumerate(lifted):
+        for other_start, other_end in lifted[i + 1:]:
+            shifts = (-domain_size, 0, domain_size) if closed else (0,)
+            overlaps = any(
+                max(start, other_start + shift) < min(end, other_end + shift) - eps
+                for shift in shifts
+            )
+            if overlaps:
+                print("Warning: overlapping arc segments remain after containment filtering.")
+                return segments
+    return segments
+
+
+def complement_curve_segments(arc_segments, domain_size, closed):
+    """Return the portions of the curve domain outside all arc segments."""
+    if closed:
+        linear_segments = []
+        for start, end in arc_segments:
+            if end < start:
+                linear_segments.extend(((start, domain_size), (0, end)))
+            elif end > start:
+                linear_segments.append((start, end))
+    else:
+        linear_segments = [tuple(segment) for segment in arc_segments]
+
+    linear_segments.sort()
+    if not linear_segments:
+        return np.array([[0.0, domain_size]])
+
+    gaps = []
+    cursor = 0.0
+    for start, end in linear_segments:
+        if cursor < start:
+            gaps.append([cursor, start])
+        cursor = max(cursor, end)
+    if cursor < domain_size:
+        gaps.append([cursor, domain_size])
+
+    if closed and len(gaps) >= 2 and gaps[0][0] == 0 and gaps[-1][1] == domain_size:
+        wrapping_gap = [gaps[-1][0], gaps[0][1]]
+        gaps = gaps[1:-1] + [wrapping_gap]
+    return np.asarray(gaps, dtype=float).reshape(-1, 2)
+
+
+def curve_segments_to_polylines(points, closed, curve_segments):
+    """Expand curve-coordinate intervals into paths through polyline vertices."""
+    domain_size = len(points) if closed else len(points) - 1
+    polylines = []
+    for start, end in curve_segments:
+        lifted_end = end + domain_size if closed and end <= start else end
+        interior_vertices = np.arange(np.floor(start) + 1, np.ceil(lifted_end))
+        coordinates = np.concatenate(([start], interior_vertices, [lifted_end]))
+        polylines.append(curve_coordinates_to_points(points, closed, coordinates))
+    return polylines
 
 
 # arc stuff

@@ -3,11 +3,15 @@ import numpy as np
 from core import (
     arc_arc_intersections,
     arc_segment_intersections,
+    complement_curve_segments,
     curve_coordinates_to_points,
+    curve_segments_to_polylines,
     evaluate_polyline,
     extract_arcs,
     extract_segments,
+    find_arc_segments,
     find_valid_arcs,
+    orient_closed_seam_pairs,
     segment_intersections,
 )
 
@@ -135,3 +139,59 @@ def test_evaluation_returns_line_tangent_curve_coordinates():
         ),
         [[[2.0, 7.0], [3.0, 8.0]]],
     )
+
+
+def test_find_arc_segments_removes_contained_open_intervals():
+    segments = find_arc_segments(
+        np.array([[1.0, 4.0], [2.0, 3.0], [5.0, 6.0]]),
+        domain_size=8,
+        closed=False,
+    )
+
+    np.testing.assert_allclose(segments, [[1.0, 4.0], [5.0, 6.0]])
+
+
+def test_find_arc_segments_understands_wrapped_containment():
+    segments = find_arc_segments(
+        np.array([[8.0, 2.0], [9.0, 1.0], [3.0, 5.0]]),
+        domain_size=10,
+        closed=True,
+    )
+
+    np.testing.assert_allclose(segments, [[8.0, 2.0], [3.0, 5.0]])
+    np.testing.assert_allclose(
+        complement_curve_segments(segments, domain_size=10, closed=True),
+        [[2.0, 3.0], [5.0, 8.0]],
+    )
+
+
+def test_wrapped_curve_segment_expands_through_intermediate_vertices():
+    points = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+
+    polylines = curve_segments_to_polylines(
+        points, closed=True, curve_segments=np.array([[2.5, 0.5]])
+    )
+
+    np.testing.assert_allclose(
+        polylines[0],
+        [[0.5, 1.0], [0.0, 1.0], [0.0, 0.0], [0.5, 0.0]],
+    )
+
+
+def test_find_arc_segments_warns_and_preserves_partial_overlaps(capsys):
+    input_segments = np.array([[8.0, 2.0], [1.0, 4.0]])
+
+    segments = find_arc_segments(input_segments, domain_size=10, closed=True)
+
+    np.testing.assert_allclose(segments, input_segments)
+    assert "Warning: overlapping arc segments" in capsys.readouterr().out
+
+
+def test_closed_seam_pair_is_oriented_through_curve_coordinate_zero():
+    segments = orient_closed_seam_pairs(
+        coordinate_pairs=np.array([[0.222, 12.461], [3.8, 4.2]]),
+        vertex_pairs=np.array([[0, 12], [3, 4]]),
+        point_count=13,
+    )
+
+    np.testing.assert_allclose(segments, [[12.461, 0.222], [3.8, 4.2]])
