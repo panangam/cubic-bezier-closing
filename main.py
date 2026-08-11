@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QComboBox, QLineEdit,
 )
 
-from core import evaluate_polyline, find_valid_arcs
+from core import curve_coordinates_to_points, evaluate_polyline, find_valid_arcs
 
 CURVES_FILE = Path(__file__).with_name("curves.json")
 DEFAULT_CURVES = {
@@ -86,8 +86,13 @@ class PolylineApp(QMainWindow):
         self.show_intersection_circles.toggled.connect(self.update_result_visibility)
         sidebar_layout.addWidget(self.show_intersection_circles)
 
+        self.show_tangent_points = QCheckBox("Show tangent points")
+        self.show_tangent_points.setChecked(True)
+        self.show_tangent_points.toggled.connect(self.update_result_visibility)
+        sidebar_layout.addWidget(self.show_tangent_points)
+
         self.show_convex_corners = QCheckBox("Show convex corners")
-        self.show_convex_corners.setChecked(True)
+        self.show_convex_corners.setChecked(False)
         self.show_convex_corners.toggled.connect(self.update_result_visibility)
         sidebar_layout.addWidget(self.show_convex_corners)
 
@@ -136,6 +141,17 @@ class PolylineApp(QMainWindow):
         self.arc_arc_intersection_circles = pg.PlotDataItem(
             pen=pg.mkPen(255, 140, 0, width=2)
         )
+        self.line_line_tangent_points = pg.ScatterPlotItem(
+            size=10, pen=pg.mkPen("c", width=2), brush=pg.mkBrush(0, 255, 255, 120)
+        )
+        self.arc_line_tangent_points = pg.ScatterPlotItem(
+            size=10, pen=pg.mkPen("m", width=2), brush=pg.mkBrush(255, 0, 255, 120)
+        )
+        self.arc_arc_tangent_points = pg.ScatterPlotItem(
+            size=10,
+            pen=pg.mkPen(255, 140, 0, width=2),
+            brush=pg.mkBrush(255, 140, 0, 120),
+        )
         self.convex_corners = pg.ScatterPlotItem(
             size=14,
             pen=pg.mkPen("g", width=2),
@@ -146,6 +162,9 @@ class PolylineApp(QMainWindow):
         self.plot.addItem(self.intersection_circles)
         self.plot.addItem(self.arc_line_intersection_circles)
         self.plot.addItem(self.arc_arc_intersection_circles)
+        self.plot.addItem(self.line_line_tangent_points)
+        self.plot.addItem(self.arc_line_tangent_points)
+        self.plot.addItem(self.arc_arc_tangent_points)
         self.plot.addItem(self.convex_corners)
         self.update_closed_button_text()
         self.curve_selector.currentTextChanged.connect(self.load_selected_curve)
@@ -245,6 +264,21 @@ class PolylineApp(QMainWindow):
             result.arc_arc_intersection_points,
             result.offset,
         )
+        self.draw_tangent_points(
+            self.line_line_tangent_points,
+            np_points,
+            result.intersection_curve_coordinates,
+        )
+        self.draw_tangent_points(
+            self.arc_line_tangent_points,
+            np_points,
+            result.arc_line_intersection_curve_coordinates,
+        )
+        self.draw_tangent_points(
+            self.arc_arc_tangent_points,
+            np_points,
+            result.arc_arc_intersection_curve_coordinates,
+        )
 
         convex_corner_mask = find_valid_arcs(np_points, self.is_closed)
         convex_corners = np_points[convex_corner_mask]
@@ -271,6 +305,12 @@ class PolylineApp(QMainWindow):
         ).reshape(-1, 2)
         item.setData(circle_data[:, 0], circle_data[:, 1])
 
+    def draw_tangent_points(self, item, points, curve_coordinates):
+        tangent_points = curve_coordinates_to_points(
+            points, self.is_closed, curve_coordinates
+        ).reshape(-1, 2)
+        item.setData(pos=tangent_points)
+
     def update_result_visibility(self):
         self.offset_lines.setVisible(self.show_offsets.isChecked())
         self.intersection_circles.setVisible(
@@ -281,6 +321,15 @@ class PolylineApp(QMainWindow):
         )
         self.arc_arc_intersection_circles.setVisible(
             self.show_intersection_circles.isChecked()
+        )
+        self.line_line_tangent_points.setVisible(
+            self.show_tangent_points.isChecked()
+        )
+        self.arc_line_tangent_points.setVisible(
+            self.show_tangent_points.isChecked()
+        )
+        self.arc_arc_tangent_points.setVisible(
+            self.show_tangent_points.isChecked()
         )
         self.convex_corners.setVisible(self.show_convex_corners.isChecked())
 

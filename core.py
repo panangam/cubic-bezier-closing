@@ -10,14 +10,17 @@ class OffsetResult:
     offset_segments: np.ndarray
     intersection_points: np.ndarray
     intersection_pairs: np.ndarray
+    intersection_curve_coordinates: np.ndarray
     arc_centers: np.ndarray
     arc_start_directions: np.ndarray
     arc_end_directions: np.ndarray
     arc_vertex_indices: np.ndarray
     arc_line_intersection_points: np.ndarray
     arc_line_intersection_pairs: np.ndarray
+    arc_line_intersection_curve_coordinates: np.ndarray
     arc_arc_intersection_points: np.ndarray
     arc_arc_intersection_pairs: np.ndarray
+    arc_arc_intersection_curve_coordinates: np.ndarray
     offset: float
 
 
@@ -45,7 +48,7 @@ def offset_segments(segments, offset):
 
 
 def segment_intersections(segments):
-    """Return intersections and segment indices for all unique segment pairs."""
+    """Return intersections, segment indices, and local segment parameters."""
     starts = segments[:, 0]
     directions = segments[:, 1] - starts
     first = directions[:, None]
@@ -75,7 +78,8 @@ def segment_intersections(segments):
     intersects &= np.triu(np.ones_like(intersects, dtype=bool), k=1)
     pairs = np.argwhere(intersects)
     points = starts[pairs[:, 0]] + t[intersects, None] * directions[pairs[:, 0]]
-    return points, pairs
+    parameters = np.column_stack((t[intersects], u[intersects]))
+    return points, pairs, parameters
 
 
 def extract_arcs(points, closed):
@@ -145,7 +149,7 @@ def arc_segment_intersections(segments, centers, start_directions, end_direction
     # A tangent has identical minus/plus candidates, so retain only the first.
     valid[..., 1] &= height_squared > distance_eps
     indices = np.argwhere(valid)
-    return candidates[valid], indices
+    return candidates[valid], indices, parameters[valid]
 
 
 def arc_arc_intersections(centers, start_directions, end_directions, radius):
@@ -199,10 +203,13 @@ def evaluate_polyline(points, closed, offset):
     """Run the offset pipeline and return its inputs and intermediate results."""
     segments = extract_segments(points, closed)
     shifted_segments = offset_segments(segments, offset)
-    intersections, pairs = segment_intersections(shifted_segments)
+    intersections, pairs, local_parameters = segment_intersections(shifted_segments)
+    intersection_curve_coordinates = pairs + local_parameters
+    if closed:
+        intersection_curve_coordinates %= len(points)
     arc_centers, arc_starts, arc_ends, arc_vertex_indices = extract_arcs(points, closed)
     radius = abs(offset)
-    arc_line_points, arc_line_pairs = arc_segment_intersections(
+    arc_line_points, arc_line_pairs, arc_line_parameters = arc_segment_intersections(
         shifted_segments, arc_centers, arc_starts, arc_ends, radius
     )
     segment_indices = arc_line_pairs[:, 0]
@@ -217,24 +224,51 @@ def evaluate_polyline(points, closed, offset):
     )
     arc_line_points = arc_line_points[~incident]
     arc_line_pairs = arc_line_pairs[~incident]
+    arc_line_parameters = arc_line_parameters[~incident]
+    arc_line_curve_coordinates = np.column_stack((
+        arc_line_pairs[:, 0] + arc_line_parameters,
+        arc_vertex_indices[arc_line_pairs[:, 1]],
+    ))
+    if closed:
+        arc_line_curve_coordinates[:, 0] %= len(points)
     arc_arc_points, arc_arc_pairs = arc_arc_intersections(
         arc_centers, arc_starts, arc_ends, radius
     )
+    arc_arc_curve_coordinates = np.column_stack((
+        arc_vertex_indices[arc_arc_pairs[:, 0]],
+        arc_vertex_indices[arc_arc_pairs[:, 1]],
+    ))
     return OffsetResult(
         points=points,
         segments=segments,
         offset_segments=shifted_segments,
         intersection_points=intersections,
         intersection_pairs=pairs,
+        intersection_curve_coordinates=intersection_curve_coordinates,
         arc_centers=arc_centers,
         arc_start_directions=arc_starts,
         arc_end_directions=arc_ends,
         arc_vertex_indices=arc_vertex_indices,
         arc_line_intersection_points=arc_line_points,
         arc_line_intersection_pairs=arc_line_pairs,
+        arc_line_intersection_curve_coordinates=arc_line_curve_coordinates,
         arc_arc_intersection_points=arc_arc_points,
         arc_arc_intersection_pairs=arc_arc_pairs,
+        arc_arc_intersection_curve_coordinates=arc_arc_curve_coordinates,
         offset=offset,
+    )
+
+
+def curve_coordinates_to_points(points, closed, coordinates):
+    """Evaluate floating-point polyline coordinates on the original curve."""
+    segment_indices = np.floor(coordinates).astype(int)
+    local_coordinates = coordinates - segment_indices
+    end_indices = segment_indices + 1
+    if closed:
+        end_indices %= len(points)
+    return (
+        (1 - local_coordinates[..., None]) * points[segment_indices]
+        + local_coordinates[..., None] * points[end_indices]
     )
 
 

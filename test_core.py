@@ -3,6 +3,7 @@ import numpy as np
 from core import (
     arc_arc_intersections,
     arc_segment_intersections,
+    curve_coordinates_to_points,
     evaluate_polyline,
     extract_arcs,
     extract_segments,
@@ -35,10 +36,11 @@ def test_intersections_uses_each_pair_once_and_ignores_parallel_segments():
         [[-1.0, 2.0], [1.0, 2.0]],
     ])
 
-    points, pairs = segment_intersections(segments)
+    points, pairs, parameters = segment_intersections(segments)
 
     np.testing.assert_allclose(points, [[0.0, 0.0]])
     np.testing.assert_array_equal(pairs, [[0, 1]])
+    np.testing.assert_allclose(parameters, [[0.5, 0.5]])
 
 
 def test_find_valid_arcs_marks_left_turns_and_excludes_open_endpoints():
@@ -61,7 +63,7 @@ def test_extract_arcs_uses_right_side_normals_at_convex_corners():
 def test_arc_segment_intersection_filters_candidates_to_arc_sweep():
     segments = np.array([[[0.6, -1.0], [0.6, 1.0]]])
 
-    points, indices = arc_segment_intersections(
+    points, indices, parameters = arc_segment_intersections(
         segments,
         centers=np.array([[0.0, 0.0]]),
         start_directions=np.array([[1.0, 0.0]]),
@@ -71,10 +73,11 @@ def test_arc_segment_intersection_filters_candidates_to_arc_sweep():
 
     np.testing.assert_allclose(points, [[0.6, 0.8]])
     np.testing.assert_array_equal(indices[:, :2], [[0, 0]])
+    np.testing.assert_allclose(parameters, [0.9])
 
 
 def test_arc_segment_tangency_is_returned_once():
-    points, _ = arc_segment_intersections(
+    points, _, _ = arc_segment_intersections(
         np.array([[[1.0, -1.0], [1.0, 1.0]]]),
         centers=np.array([[0.0, 0.0]]),
         start_directions=np.array([[1.0, 0.0]]),
@@ -106,3 +109,29 @@ def test_evaluation_excludes_arc_intersections_with_incident_edges():
 
     assert len(result.arc_centers) == 1
     assert len(result.arc_line_intersection_points) == 0
+
+
+def test_curve_coordinates_evaluate_piecewise_linear_curve():
+    points = np.array([[0.0, 0.0], [2.0, 0.0], [2.0, 4.0]])
+
+    evaluated = curve_coordinates_to_points(
+        points, closed=False, coordinates=np.array([0.25, 1.5])
+    )
+
+    np.testing.assert_allclose(evaluated, [[0.5, 0.0], [2.0, 2.0]])
+
+
+def test_evaluation_returns_line_tangent_curve_coordinates():
+    points = np.array([[2.0, 2.0], [2.0, 8.0], [8.0, 8.0]])
+    result = evaluate_polyline(points, closed=False, offset=1.0)
+
+    np.testing.assert_allclose(
+        result.intersection_curve_coordinates,
+        [[5 / 6, 1 + 1 / 6]],
+    )
+    np.testing.assert_allclose(
+        curve_coordinates_to_points(
+            points, closed=False, coordinates=result.intersection_curve_coordinates
+        ),
+        [[[2.0, 7.0], [3.0, 8.0]]],
+    )
