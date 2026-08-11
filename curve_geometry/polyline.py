@@ -2,6 +2,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .vector import cross2d
+
 
 @dataclass
 class OffsetResult:
@@ -24,10 +26,6 @@ class OffsetResult:
     arc_segments: np.ndarray
     non_arc_segments: np.ndarray
     offset: float
-
-
-def cross2d(a, b):
-    return a[..., 0]*b[..., 1] - a[..., 1]*b[..., 0]
 
 
 def rotate90(vectors):
