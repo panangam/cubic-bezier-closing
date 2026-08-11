@@ -130,6 +130,12 @@ class PolylineApp(QMainWindow):
 
         self.offset_lines = pg.PlotDataItem(pen=pg.mkPen("y", width=2))
         self.intersection_circles = pg.PlotDataItem(pen=pg.mkPen("c", width=2))
+        self.arc_line_intersection_circles = pg.PlotDataItem(
+            pen=pg.mkPen("m", width=2)
+        )
+        self.arc_arc_intersection_circles = pg.PlotDataItem(
+            pen=pg.mkPen(255, 140, 0, width=2)
+        )
         self.convex_corners = pg.ScatterPlotItem(
             size=14,
             pen=pg.mkPen("g", width=2),
@@ -138,6 +144,8 @@ class PolylineApp(QMainWindow):
         self.convex_corners.setZValue(5)
         self.plot.addItem(self.offset_lines)
         self.plot.addItem(self.intersection_circles)
+        self.plot.addItem(self.arc_line_intersection_circles)
+        self.plot.addItem(self.arc_arc_intersection_circles)
         self.plot.addItem(self.convex_corners)
         self.update_closed_button_text()
         self.curve_selector.currentTextChanged.connect(self.load_selected_curve)
@@ -224,13 +232,19 @@ class PolylineApp(QMainWindow):
         ).reshape(-1, 2)
         self.offset_lines.setData(segment_data[:, 0], segment_data[:, 1])
 
-        angles = np.linspace(0, 2 * np.pi, 129)
-        unit_circle = np.column_stack((np.cos(angles), np.sin(angles)))
-        circles = result.intersection_points[:, None, :] + abs(result.offset) * unit_circle
-        circle_data = np.concatenate(
-            (circles, np.full((len(circles), 1, 2), np.nan)), axis=1
-        ).reshape(-1, 2)
-        self.intersection_circles.setData(circle_data[:, 0], circle_data[:, 1])
+        self.draw_intersection_circles(
+            self.intersection_circles, result.intersection_points, result.offset
+        )
+        self.draw_intersection_circles(
+            self.arc_line_intersection_circles,
+            result.arc_line_intersection_points,
+            result.offset,
+        )
+        self.draw_intersection_circles(
+            self.arc_arc_intersection_circles,
+            result.arc_arc_intersection_points,
+            result.offset,
+        )
 
         convex_corner_mask = find_valid_arcs(np_points, self.is_closed)
         convex_corners = np_points[convex_corner_mask]
@@ -244,11 +258,28 @@ class PolylineApp(QMainWindow):
         print("Coordinates Matrix (NumPy):\n", np_points)
         print(f"Offset Segments: {len(result.offset_segments)}")
         print(f"Intersections: {len(result.intersection_points)}")
+        print(f"Arc-Line Intersections: {len(result.arc_line_intersection_points)}")
+        print(f"Arc-Arc Intersections: {len(result.arc_arc_intersection_points)}")
         print(f"Convex Corners: {len(convex_corners)}")
+
+    def draw_intersection_circles(self, item, centers, radius):
+        angles = np.linspace(0, 2 * np.pi, 129)
+        unit_circle = np.column_stack((np.cos(angles), np.sin(angles)))
+        circles = centers[:, None, :] + abs(radius) * unit_circle
+        circle_data = np.concatenate(
+            (circles, np.full((len(circles), 1, 2), np.nan)), axis=1
+        ).reshape(-1, 2)
+        item.setData(circle_data[:, 0], circle_data[:, 1])
 
     def update_result_visibility(self):
         self.offset_lines.setVisible(self.show_offsets.isChecked())
         self.intersection_circles.setVisible(
+            self.show_intersection_circles.isChecked()
+        )
+        self.arc_line_intersection_circles.setVisible(
+            self.show_intersection_circles.isChecked()
+        )
+        self.arc_arc_intersection_circles.setVisible(
             self.show_intersection_circles.isChecked()
         )
         self.convex_corners.setVisible(self.show_convex_corners.isChecked())
