@@ -12,6 +12,9 @@ class OffsetResult:
     intersection_pairs: np.ndarray
     offset: float
 
+def cross2d(a, b):
+    return a[..., 0]*b[..., 1] - a[..., 1]*b[..., 0]
+
 
 def extract_segments(points, closed):
     """Return directed line segments with shape (segment_count, 2, 2)."""
@@ -36,20 +39,20 @@ def segment_intersections(segments):
     second = directions[None, :]
     delta = starts[None, :] - starts[:, None]
 
-    denominator = first[..., 0] * second[..., 1] - first[..., 1] * second[..., 0]
+    denominator = cross2d(first, second)
     scale = np.linalg.norm(first, axis=-1) * np.linalg.norm(second, axis=-1)
     nonparallel = np.abs(denominator) > 16 * np.finfo(float).eps * scale
 
     t = np.full_like(denominator, np.nan)
     u = np.full_like(denominator, np.nan)
     np.divide(
-        delta[..., 0] * second[..., 1] - delta[..., 1] * second[..., 0],
+        cross2d(delta, second),
         denominator,
         out=t,
         where=nonparallel,
     )
     np.divide(
-        delta[..., 0] * first[..., 1] - delta[..., 1] * first[..., 0],
+        cross2d(delta, first),
         denominator,
         out=u,
         where=nonparallel,
@@ -75,3 +78,22 @@ def evaluate_polyline(points, closed, offset):
         intersection_pairs=pairs,
         offset=offset,
     )
+
+
+# arc stuff
+
+def find_valid_arcs(points, closed):
+    if closed:
+        directed_edges = np.roll(points, -1, axis=0) - points
+        cross = cross2d(np.roll(directed_edges, 1, axis=0), directed_edges)
+        assert cross.shape[0] == points.shape[0]
+        return cross > 0
+    else:
+        directed_edges = points[1:] - points[:-1]
+        cross = cross2d(directed_edges[:-1], directed_edges[1:])
+        assert cross.shape[0] == points.shape[0]-2
+        res = np.zeros(points.shape[0], dtype=bool)
+        res[1:-1] = cross > 0
+        return res 
+
+

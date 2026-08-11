@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QComboBox, QLineEdit,
 )
 
-from core import evaluate_polyline
+from core import evaluate_polyline, find_valid_arcs
 
 CURVES_FILE = Path(__file__).with_name("curves.json")
 DEFAULT_CURVES = {
@@ -86,6 +86,11 @@ class PolylineApp(QMainWindow):
         self.show_intersection_circles.toggled.connect(self.update_result_visibility)
         sidebar_layout.addWidget(self.show_intersection_circles)
 
+        self.show_convex_corners = QCheckBox("Show convex corners")
+        self.show_convex_corners.setChecked(True)
+        self.show_convex_corners.toggled.connect(self.update_result_visibility)
+        sidebar_layout.addWidget(self.show_convex_corners)
+
         # Spacer to push evaluation button lower
         sidebar_layout.addStretch()
 
@@ -125,8 +130,15 @@ class PolylineApp(QMainWindow):
 
         self.offset_lines = pg.PlotDataItem(pen=pg.mkPen("y", width=2))
         self.intersection_circles = pg.PlotDataItem(pen=pg.mkPen("c", width=2))
+        self.convex_corners = pg.ScatterPlotItem(
+            size=14,
+            pen=pg.mkPen("g", width=2),
+            brush=pg.mkBrush(0, 200, 0, 120),
+        )
+        self.convex_corners.setZValue(5)
         self.plot.addItem(self.offset_lines)
         self.plot.addItem(self.intersection_circles)
+        self.plot.addItem(self.convex_corners)
         self.update_closed_button_text()
         self.curve_selector.currentTextChanged.connect(self.load_selected_curve)
         self.polyline.sigRegionChangeFinished.connect(self.on_reevaluate)
@@ -219,6 +231,10 @@ class PolylineApp(QMainWindow):
             (circles, np.full((len(circles), 1, 2), np.nan)), axis=1
         ).reshape(-1, 2)
         self.intersection_circles.setData(circle_data[:, 0], circle_data[:, 1])
+
+        convex_corner_mask = find_valid_arcs(np_points, self.is_closed)
+        convex_corners = np_points[convex_corner_mask]
+        self.convex_corners.setData(pos=convex_corners)
         self.update_result_visibility()
 
         print("\n--- Running Evaluation ---")
@@ -228,12 +244,14 @@ class PolylineApp(QMainWindow):
         print("Coordinates Matrix (NumPy):\n", np_points)
         print(f"Offset Segments: {len(result.offset_segments)}")
         print(f"Intersections: {len(result.intersection_points)}")
+        print(f"Convex Corners: {len(convex_corners)}")
 
     def update_result_visibility(self):
         self.offset_lines.setVisible(self.show_offsets.isChecked())
         self.intersection_circles.setVisible(
             self.show_intersection_circles.isChecked()
         )
+        self.convex_corners.setVisible(self.show_convex_corners.isChecked())
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)

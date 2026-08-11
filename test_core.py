@@ -1,6 +1,11 @@
 import numpy as np
 
-from core import evaluate_polyline, extract_segments, segment_intersections
+from core import (
+    evaluate_polyline,
+    extract_segments,
+    find_valid_arcs,
+    segment_intersections,
+)
 
 
 def test_extract_segments_open_and_closed():
@@ -31,3 +36,9 @@ def test_intersections_uses_each_pair_once_and_ignores_parallel_segments():
 
     np.testing.assert_allclose(points, [[0.0, 0.0]])
     np.testing.assert_array_equal(pairs, [[0, 1]])
+
+
+def test_find_valid_arcs_marks_left_turns_and_excludes_open_endpoints():
+    points = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]])
+
+    np.testing.assert_array_equal(find_valid_arcs(points, closed=False), [False, True, False])
