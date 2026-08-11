@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QComboBox, QLineEdit,
 )
 
-from core import (
+from curve_geometry.polyline import (
     curve_coordinates_to_points,
     curve_segments_to_polylines,
     evaluate_polyline,

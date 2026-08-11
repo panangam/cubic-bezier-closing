@@ -1,6 +1,6 @@
 import numpy as np
 
-from core import (
+from curve_geometry.polyline import (
     arc_arc_intersections,
     arc_segment_intersections,
     complement_curve_segments,
