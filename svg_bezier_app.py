@@ -114,11 +114,6 @@ class SvgBezierApp(QMainWindow):
         self.plot.invertY(True)
         self.plot.showGrid(x=True, y=True)
 
-        self.control_points = pg.ScatterPlotItem(
-            size=9,
-            pen=pg.mkPen(50, 150, 255, width=2),
-            brush=pg.mkBrush(50, 150, 255, 140),
-        )
         self.control_segments = pg.PlotDataItem(
             pen=pg.mkPen(140, 140, 140, width=2)
         )
@@ -133,7 +128,6 @@ class SvgBezierApp(QMainWindow):
         )
         self.split_piece_items = []
         for item in (
-            self.control_points,
             self.control_segments,
             self.bezier_curve,
             self.curvature_comb,
@@ -141,6 +135,9 @@ class SvgBezierApp(QMainWindow):
         ):
             self.plot.addItem(item)
 
+        self.control_points = []
+        self.control_point_bindings = None
+        self.create_control_points()
         self.draw()
         self.update_visibility()
         self.plot.autoRange()
@@ -154,12 +151,55 @@ class SvgBezierApp(QMainWindow):
 
     def subdivide_all(self):
         self.cubic_segments = subdivide_cubic_beziers(self.cubic_segments)
+        self.create_control_points()
         self.draw()
         self.update_visibility()
 
+    def create_control_points(self):
+        for target in self.control_points:
+            self.plot.removeItem(target)
+        self.control_points.clear()
+
+        shared_endpoints = {}
+        bindings = []
+        for segment in self.cubic_segments:
+            segment_bindings = []
+            for point_index, point in enumerate(segment):
+                key = (
+                    tuple(np.round(point, decimals=12))
+                    if point_index in (0, 3)
+                    else None
+                )
+                target_index = shared_endpoints.get(key) if key is not None else None
+                if target_index is None:
+                    target = pg.TargetItem(
+                        pos=point,
+                        size=12,
+                        symbol="o",
+                        pen=pg.mkPen(50, 150, 255, width=2),
+                        brush=pg.mkBrush(50, 150, 255, 140),
+                        movable=True,
+                    )
+                    target.sigPositionChanged.connect(self.control_points_moved)
+                    target_index = len(self.control_points)
+                    self.control_points.append(target)
+                    self.plot.addItem(target)
+                    if key is not None:
+                        shared_endpoints[key] = target_index
+                segment_bindings.append(target_index)
+            bindings.append(segment_bindings)
+        self.control_point_bindings = np.array(bindings)
+
+    def control_points_moved(self, *_):
+        positions = np.array([
+            [target.pos().x(), target.pos().y()]
+            for target in self.control_points
+        ])
+        self.cubic_segments = positions[self.control_point_bindings]
+        self.draw()
+
     def draw(self):
         cubic_segments = self.cubic_segments
-        self.control_points.setData(pos=cubic_segments.reshape(-1, 2))
 
         control_data = separated_plot_data(cubic_segments)
         self.control_segments.setData(control_data[:, 0], control_data[:, 1])
@@ -211,7 +251,8 @@ class SvgBezierApp(QMainWindow):
     def update_visibility(self):
         if not hasattr(self, "control_points"):
             return
-        self.control_points.setVisible(self.show_control_points.isChecked())
+        for target in self.control_points:
+            target.setVisible(self.show_control_points.isChecked())
         self.control_segments.setVisible(self.show_control_segments.isChecked())
         self.bezier_curve.setVisible(self.show_bezier_curve.isChecked())
         for item in self.split_piece_items:
