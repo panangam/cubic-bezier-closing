@@ -86,6 +86,11 @@ class PolylineApp(QMainWindow):
         self.show_offsets.toggled.connect(self.update_result_visibility)
         sidebar_layout.addWidget(self.show_offsets)
 
+        self.show_offset_arcs = QCheckBox("Show offset arcs")
+        self.show_offset_arcs.setChecked(True)
+        self.show_offset_arcs.toggled.connect(self.update_result_visibility)
+        sidebar_layout.addWidget(self.show_offset_arcs)
+
         self.show_intersection_circles = QCheckBox("Show intersection circles")
         self.show_intersection_circles.setChecked(True)
         self.show_intersection_circles.toggled.connect(self.update_result_visibility)
@@ -144,6 +149,7 @@ class PolylineApp(QMainWindow):
         self.plot.addItem(self.polyline)
 
         self.offset_lines = pg.PlotDataItem(pen=pg.mkPen("y", width=2))
+        self.offset_arcs = pg.PlotDataItem(pen=pg.mkPen("y", width=2))
         self.intersection_circles = pg.PlotDataItem(pen=pg.mkPen("c", width=2))
         self.arc_line_intersection_circles = pg.PlotDataItem(
             pen=pg.mkPen("m", width=2)
@@ -171,6 +177,7 @@ class PolylineApp(QMainWindow):
         self.non_arc_lines = pg.PlotDataItem(pen=pg.mkPen(50, 220, 50, width=4))
         self.non_arc_lines.setZValue(4)
         self.plot.addItem(self.offset_lines)
+        self.plot.addItem(self.offset_arcs)
         self.plot.addItem(self.intersection_circles)
         self.plot.addItem(self.arc_line_intersection_circles)
         self.plot.addItem(self.arc_arc_intersection_circles)
@@ -255,6 +262,7 @@ class PolylineApp(QMainWindow):
             axis=1,
         ).reshape(-1, 2)
         self.offset_lines.setData(segment_data[:, 0], segment_data[:, 1])
+        self.draw_offset_arcs(result)
 
         self.draw_intersection_circles(
             self.intersection_circles, result.intersection_points, result.offset
@@ -313,6 +321,26 @@ class PolylineApp(QMainWindow):
         ).reshape(-1, 2)
         item.setData(circle_data[:, 0], circle_data[:, 1])
 
+    def draw_offset_arcs(self, result):
+        start_angles = np.arctan2(
+            result.arc_start_directions[:, 1],
+            result.arc_start_directions[:, 0],
+        )
+        end_angles = np.arctan2(
+            result.arc_end_directions[:, 1],
+            result.arc_end_directions[:, 0],
+        )
+        sweeps = (end_angles - start_angles) % (2 * np.pi)
+        arcs = []
+        for center, start, sweep in zip(result.arc_centers, start_angles, sweeps):
+            angles = start + np.linspace(0, sweep, 65)
+            arc = center + abs(result.offset) * np.column_stack((
+                np.cos(angles), np.sin(angles)
+            ))
+            arcs.append(np.vstack((arc, [np.nan, np.nan])))
+        arc_data = np.concatenate(arcs) if arcs else np.empty((0, 2))
+        self.offset_arcs.setData(arc_data[:, 0], arc_data[:, 1])
+
     def draw_tangent_points(self, item, points, curve_coordinates):
         tangent_points = curve_coordinates_to_points(
             points, self.is_closed, curve_coordinates
@@ -334,6 +362,7 @@ class PolylineApp(QMainWindow):
 
     def update_result_visibility(self):
         self.offset_lines.setVisible(self.show_offsets.isChecked())
+        self.offset_arcs.setVisible(self.show_offset_arcs.isChecked())
         self.intersection_circles.setVisible(
             self.show_intersection_circles.isChecked()
         )
