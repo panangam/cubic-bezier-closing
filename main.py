@@ -73,7 +73,7 @@ class PolylineApp(QMainWindow):
         sidebar_layout.addWidget(self.num_box)
 
         # Open/Close Toggle Button
-        self.toggle_closed_btn = QPushButton("Close Polyline")
+        self.toggle_closed_btn = QPushButton("Toggle open/close")
         self.toggle_closed_btn.clicked.connect(self.toggle_closed)
         sidebar_layout.addWidget(self.toggle_closed_btn)
 
@@ -179,7 +179,6 @@ class PolylineApp(QMainWindow):
         self.plot.addItem(self.arc_arc_tangent_points)
         self.plot.addItem(self.convex_corners)
         self.plot.addItem(self.non_arc_lines)
-        self.update_closed_button_text()
         self.curve_selector.currentTextChanged.connect(self.load_selected_curve)
         self.polyline.sigRegionChangeFinished.connect(self.on_reevaluate)
         self.num_box.valueChanged.connect(self.on_reevaluate)
@@ -206,7 +205,6 @@ class PolylineApp(QMainWindow):
         curve = self.curves[name]
         self.is_closed = curve["closed"]
         self.replace_polyline_points(curve["coordinates"])
-        self.update_closed_button_text()
 
     def save_current_curve(self):
         name = self.curve_selector.currentText()
@@ -241,12 +239,6 @@ class PolylineApp(QMainWindow):
         """Changes whether the first and last point connect dynamically."""
         self.is_closed = not self.is_closed
         self.replace_polyline_points(self.polyline_points())
-        self.update_closed_button_text()
-
-    def update_closed_button_text(self):
-        self.toggle_closed_btn.setText(
-            "Open Polyline" if self.is_closed else "Close Polyline"
-        )
 
     def reverse_points(self):
         """Reverse the directed order of the polyline vertices."""
